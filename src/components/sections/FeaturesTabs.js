@@ -44,7 +44,7 @@ class FeaturesTabs extends React.Component {
     )
 
     const sectionHeader = {
-      title: 'HOPR is built for',
+      title: 'HOPR for:',
       paragraph: undefined,
     }
 
