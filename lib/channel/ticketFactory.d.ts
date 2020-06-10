@@ -9,6 +9,5 @@ declare class TicketFactory {
     }): Promise<SignedTicket>;
     verify(signedTicket: SignedTicket): Promise<boolean>;
     submit(signedTicket: SignedTicket): Promise<void>;
-    get SIZE(): number;
 }
 export default TicketFactory;
