@@ -1,10 +1,8 @@
-
 # -- BASE STAGE --------------------------------
 
 FROM node:12.9.1-buster AS base
 WORKDIR /src
 
-# use yarn 1.19.2
 ENV YARN_VERSION 1.19.2
 RUN yarn policies set-version $YARN_VERSION
 
@@ -42,6 +40,7 @@ RUN npm prune --production --no-audit
 RUN yarn cache clean
 
 # -- RUNTIME STAGE ------------------------------
+
 FROM node:12.9.1-buster AS runtime
 
 ENV NODE_ENV 'production'
