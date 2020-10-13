@@ -4,7 +4,11 @@ description: 'More information about CoverBot, one of the bots overseeing the S�
 
 # Registering with CoverBot
 
-To participate in the testnet, you'll need to register with CoverBot and open a payment channel. This will cost a very small amount of xDAI. Make sure you've completed the previous setup sections and have funded your node with 0.02 xDAI \(around \$0.02\).
+{% hint style="danger" %}
+HOPR Säntis has ended. Thank you to everyone who participated. We'll be launching a new testnet soon, codenamed Basòdino. Check back soon for more updates.
+{% endhint %}
+
+To participate in the testnet, you'll need to register with CoverBot and open a payment channel. This will cost a very small amount of xDAI. Make sure you've completed the previous setup sections and have funded your node with 0.02 xDAI \(around $0.02\).
 
 {% hint style="info" %}
 CoverBot is the latest in a series of bots running on the HOPR network which will be familiar from participants in our regular bounties and gaming sessions. We'll be adding more bots to Säntis as the testnet progresses, including more ways to earn points.
@@ -81,3 +85,4 @@ The more your node is online, the greater your chance of scoring points, so try 
 
 More ways to earn points will be introduced as the testnet proceeds.
 {% endhint %}
+
