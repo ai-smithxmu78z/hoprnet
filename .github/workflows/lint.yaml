@@ -1,4 +1,4 @@
-name: HOPR Lint and fix
+name: HOPR Lint fix
 
 on:
   push:
@@ -6,15 +6,14 @@ on:
     paths-ignore:
       - '**/docs/**/*'
 
-
 jobs:
   lint:
-    name: Lint 
+    name: Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v2
 
-      - name: Use Node.js 
+      - name: Use Node.js
         uses: actions/setup-node@v2
         with:
           node-version: 14
@@ -41,16 +40,16 @@ jobs:
         run: |
           yarn
 
-      - name: Run Linter
+      - name: Run linter
         run: |
           yarn lint:fix
 
-      - name: Check if changed 
+      - name: Check if changed
         id: check-changed
         run: |
           echo "::set-output name=changed::$(git status --porcelain)"
 
-      - name: Commit changed files
+      - name: Commit changes
         if: steps.check-changed.outputs.changed != ''
         run: |
           git config --global user.email "noreply@hoprnet.org"
