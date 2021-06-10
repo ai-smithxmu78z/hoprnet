@@ -1,0 +1,49 @@
+name: HOPR End-to-end tests (NPM)
+
+env:
+  HOPR_GITHUB_REF: ${{ github.ref }}
+
+on:
+  push:
+    branches: ['master']
+    paths-ignore:
+      - '**/docs/**/*'
+
+jobs:
+  npm-e2e:
+    name: ${{ matrix.test }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v2
+
+      - name: Use Node.js
+        uses: actions/setup-node@v2
+        with:
+          node-version: 14
+          registry-url: https://registry.npmjs.org/
+
+      - name: Get yarn cache directory path
+        id: yarn-cache-dir-path
+        run: echo "::set-output name=dir::$(yarn config get cacheFolder)"
+
+      - name: Restore cache of node modules and yarn cache
+        uses: actions/cache@v2
+        id: nodejs-cache
+        with:
+          path: |
+            node_modules
+            */*/node_modules
+            ${{ steps.yarn-cache-dir-path.outputs.dir }}
+          key: ${{ runner.os }}-nodejs-${{ hashFiles('**/yarn.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-nodejs-
+
+      - name: Build
+        run: |
+          yarn
+          yarn build
+
+      - name: Test
+        run: ./scripts/run-integration-tests-npm.sh
