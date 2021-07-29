@@ -92,7 +92,9 @@ It then replies with an acknowledgement that includes a response to the challeng
 where $\alpha_c$ and $\zeta_c$ represent the current values in the smart contract.
 \item The ticket hasn't been already redeemed and ticket index is strictly greater than the current value in the smart contract (replay protection).
      $$I_c <I$$ where $I_c$ is the current value in the smart contract and $I$ the ticket index.
-\item Channel must have enough funds to cover the costs for the ticket: $$ C_b>\sigma$$ where $\sigma$ is the ticket amount and $C_b$ is the channel balance.
+\item Amount of ticket must be greater than 0: $$\sigma>0$$ where $\sigma$ is the ticket amount.
+
+\item Channel must have enough funds to cover the costs for the ticket: $$ C_b>\sigma$$ where $C_b$ is the channel balance.
 
 
 
