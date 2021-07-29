@@ -123,13 +123,17 @@ The unblinding works as follow:
 (B) parses the routing instructions from $(A)$ in order to obtain the address of the next mix-node $(C)$, as well the new integrity tag $\gamma_1$ and $\beta_1$, which should be forwarded to the next hop.
 \paragraph{Delete and shift}
 After that $(B)$ extracts the public key of $(C)$, it deletes the routing information from the packet. Afterwards, it fills the empty space with its own blinding which is different from the one received from $(A)$ by setting the key share $\alpha_0$ to $\alpha_1=g^{xb_0}$. $(B)$ also computes $\beta_1$ as follows:
+\begin{comment}
+    
+
 \begin{figure}[H]
     \centering
     \includegraphics[width=6cm,height=6cm,keepaspectratio]{../yellowpaper/images/FigureB.png}
     \caption{The processing of the routing information $\beta$}
     \label{fig:The processing of the routing information beta}
     \end{figure}
-\hspace{-5mm}The first $\kappa$ bits of $\beta_0$ will be $n_{1}$ itself, the next $\kappa$ bits will be $\gamma_{1}$, and the remaining $(2r-1)\kappa$ bits of $\beta_0$ are shifted left to form the leftmost $(2r-1)\kappa$ bits of $\beta_{1}$; the rightmost $2\kappa$ bits of $\beta_{1}$ are simply a substring of an output of the PRNG function.
+\end{comment}
+\\~\\The first $\kappa$ bits of $\beta_0$ will be $n_{1}$ itself, the next $\kappa$ bits will be $\gamma_{1}$, and the remaining $(2r-1)\kappa$ bits of $\beta_0$ are shifted left to form the leftmost $(2r-1)\kappa$ bits of $\beta_{1}$; the rightmost $2\kappa$ bits of $\beta_{1}$ are simply a substring of an output of the PRNG function.
 \\The new mix header is now ready to be sent to $(C)$ or as defined node with public key $y_1$:
 $$M_1=(\alpha_1,\beta_1,\gamma_1)$$
 where $\alpha$, $\beta$ and $\gamma$ are defined in equations $\ref{eq:1}$, $\ref{eq:2}$ and $\ref{eq:6}$
@@ -176,7 +180,7 @@ Within HOPR, the following cryptographic primitives were used:
 
     \item \textbf{Hash function:} BLAKE2s hash function which is a cryptographic
         hash function faster than SHA-2 and SHA-3, yet is at least as secure as
-        SHA-3 and produces digests of any size between 1 and 32 bytes.
+        SHA-3 and produces digests of 32 bytes.
 
     \item \textbf{MAC:} HMAC based on a hash function BLAKE2s.
 
@@ -197,4 +201,4 @@ Within HOPR, the following cryptographic primitives were used:
 
 \end{itemize}
 
-\subsection{Packet serialization}
+
