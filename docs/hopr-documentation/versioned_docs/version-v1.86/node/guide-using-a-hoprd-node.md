@@ -25,11 +25,17 @@ Access to the admin UI: [http://localhost:3000](http://localhost:3000)
 
 (**2**) Fund your node (fund the address you see on admin UI, which starts with **0x...**) with **xDai** tokens (details [here](https://www.xdaichain.com/for-users/get-xdai-tokens)) and **wxHOPR tokens** (details [here](/staking/how-to-get-hopr)).
 
+We recommend you to fund your node with **0.01 xDai & 10 wxHOPR**.
+
+**Note:** After funding your node, please wait until your node will start and you will see this message: **Node has started!**
+
 :::info Tip
 Please be aware that we have two types of tokens, both live in the **xDAI/Gnosis Chain network**:
 
 - `wxHOPR`, the ERC-777 token needed to run your `hoprd` instance and,
 - `xHOPR`, the ERC-677 token, the xDAI/Ethereum bridged `HOPR` instance
+
+You can use [cross-chains](/staking/convert-hopr) bridge to convert from HOPR to xHOPR or vice versa.
 
 You can always use our [token wrapper](https://wrapper.hoprnet.org/) to see your balances and swap tokens between each other.
 :::
@@ -47,6 +53,8 @@ Brief look at the admin UI:
 ## Using hoprd example
 
 :::info
+
+Before we start, you can find all the commands explained here: [HOPRd commands](hoprd-commands).
 
 Mentioned HOPR addresses and ETH addresses are **examples**.
 
