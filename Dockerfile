@@ -16,9 +16,11 @@ RUN apt-get update \
 
 WORKDIR /app
 
+COPY . /app
+
 ENV NEXT_TELEMETRY_DISABLED 1
 ENV NODE_OPTIONS=--max_old_space_size=4096
 
-RUN yarn && yarn build && yarn test
+RUN yarn && yarn build
 
 ENTRYPOINT ["npx", "ts-node"]
