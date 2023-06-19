@@ -16,16 +16,15 @@ on:
   #       required: true
   #     GOOGLE_HOPRASSOCIATION_CREDENTIALS_REGISTRY:
   #       required: true
-concurrency:
-  group: ${{ inputs.branch }}
-  cancel-in-progress: true
 
 jobs:
 
   build:
-    name: Build toolchain docker image
+    name: Build toolchain
     runs-on: ubuntu-8-core
-
+    concurrency:
+      group: ${{ inputs.branch }}
+      cancel-in-progress: true
     steps:
       - name: Checkout hoprnet
         uses: actions/checkout@v3
