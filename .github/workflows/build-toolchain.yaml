@@ -22,7 +22,7 @@ concurrency:
 jobs:
 
   build:
-    name: Build toolchain
+    name: Toolchain
     runs-on: ubuntu-latest
     # concurrency:
     #   group: ${{ inputs.branch }}
