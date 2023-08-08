@@ -11,9 +11,9 @@
 
 [package]
 edition = "2021"
-rust-version = "1.60.0"
+rust-version = "1.65.0"
 name = "libp2p-identity"
-version = "0.1.2"
+version = "0.2.2"
 description = "Data structures and algorithms for identifying peers in libp2p."
 keywords = [
     "peer-to-peer",
@@ -45,7 +45,7 @@ version = "0.7.6"
 optional = true
 
 [dependencies.bs58]
-version = "0.4.0"
+version = "0.5.0"
 optional = true
 
 [dependencies.ed25519-dalek]
@@ -59,37 +59,31 @@ optional = true
 [dependencies.log]
 version = "0.4"
 
-[dependencies.multiaddr]
-version = "0.17.1"
-optional = true
-
 [dependencies.multihash]
-version = "0.17.0"
-features = ["std"]
+version = "0.19.0"
 optional = true
-default-features = false
 
 [dependencies.p256]
-version = "0.12"
+version = "0.13"
 features = [
     "ecdsa",
     "std",
+    "pem",
 ]
 optional = true
 default-features = false
 
 [dependencies.quick-protobuf]
 version = "0.8.1"
-optional = true
 
 [dependencies.rand]
 version = "0.8"
 optional = true
 
 [dependencies.sec1]
-version = "0.3.0"
-features = ["std"]
+version = "0.7"
 optional = true
+default-features = false
 
 [dependencies.serde]
 version = "1"
@@ -97,7 +91,7 @@ features = ["derive"]
 optional = true
 
 [dependencies.sha2]
-version = "0.10.0"
+version = "0.10.7"
 optional = true
 
 [dependencies.thiserror]
@@ -113,13 +107,16 @@ version = "1.6"
 optional = true
 
 [dev-dependencies.base64]
-version = "0.21.0"
+version = "0.21.2"
 
 [dev-dependencies.criterion]
-version = "0.4"
+version = "0.5"
+
+[dev-dependencies.hex-literal]
+version = "0.4.1"
 
 [dev-dependencies.rmp-serde]
-version = "1.0"
+version = "1.1"
 
 [dev-dependencies.serde_json]
 version = "1.0"
@@ -131,17 +128,14 @@ ecdsa = [
     "dep:void",
     "dep:zeroize",
     "dep:sec1",
-    "dep:quick-protobuf",
 ]
 ed25519 = [
     "dep:ed25519-dalek",
     "dep:rand",
     "dep:zeroize",
-    "dep:quick-protobuf",
 ]
 peerid = [
     "dep:multihash",
-    "dep:multiaddr",
     "dep:bs58",
     "dep:rand",
     "dep:thiserror",
@@ -152,7 +146,6 @@ rsa = [
     "dep:asn1_der",
     "dep:rand",
     "dep:zeroize",
-    "dep:quick-protobuf",
 ]
 secp256k1 = [
     "dep:libsecp256k1",
@@ -160,7 +153,6 @@ secp256k1 = [
     "dep:rand",
     "dep:sha2",
     "dep:zeroize",
-    "dep:quick-protobuf",
 ]
 
 [target."cfg(not(target_arch = \"wasm32\"))".dependencies.ring]
