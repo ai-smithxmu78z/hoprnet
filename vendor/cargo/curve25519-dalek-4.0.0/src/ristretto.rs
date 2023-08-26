@@ -180,6 +180,9 @@ use digest::Digest;
 use crate::constants;
 use crate::field::FieldElement;
 
+#[cfg(feature = "alloc")]
+use cfg_if::cfg_if;
+
 use subtle::Choice;
 use subtle::ConditionallyNegatable;
 use subtle::ConditionallySelectable;
@@ -199,6 +202,18 @@ use crate::traits::BasepointTable;
 use crate::traits::Identity;
 #[cfg(feature = "alloc")]
 use crate::traits::{MultiscalarMul, VartimeMultiscalarMul, VartimePrecomputedMultiscalarMul};
+
+#[cfg(feature = "alloc")]
+cfg_if! {
+    if #[cfg(all(
+        curve25519_dalek_backend = "simd",
+        any(target_feature = "avx2", target_feature = "avx512ifma")
+    ))] {
+        use crate::backend::vector::scalar_mul;
+    } else {
+        use crate::backend::serial::scalar_mul;
+    }
+}
 
 // ------------------------------------------------------------------------
 // Compressed points
@@ -259,10 +274,10 @@ impl CompressedRistretto {
 
         let s = FieldElement::from_bytes(self.as_bytes());
         let s_bytes_check = s.as_bytes();
-        let s_encoding_is_canonical = s_bytes_check[..].ct_eq(self.as_bytes());
+        let s_encoding_is_canonical = &s_bytes_check[..].ct_eq(self.as_bytes());
         let s_is_negative = s.is_negative();
 
-        if (!s_encoding_is_canonical | s_is_negative).into() {
+        if s_encoding_is_canonical.unwrap_u8() == 0u8 || s_is_negative.unwrap_u8() == 1u8 {
             return None;
         }
 
@@ -292,7 +307,10 @@ impl CompressedRistretto {
         // t == ((1+as²) sqrt(4s²/(ad(1+as²)² - (1-as²)²)))/(1-as²)
         let t = &x * &y;
 
-        if (!ok | t.is_negative() | y.is_zero()).into() {
+        if ok.unwrap_u8() == 0u8
+            || t.is_negative().unwrap_u8() == 1u8
+            || y.is_zero().unwrap_u8() == 1u8
+        {
             None
         } else {
             Some(RistrettoPoint(EdwardsPoint {
@@ -391,11 +409,11 @@ impl<'de> Deserialize<'de> for RistrettoPoint {
                 for i in 0..32 {
                     bytes[i] = seq
                         .next_element()?
-                        .ok_or_else(|| serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
+                        .ok_or(serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
                 }
                 CompressedRistretto(bytes)
                     .decompress()
-                    .ok_or_else(|| serde::de::Error::custom("decompression failed"))
+                    .ok_or(serde::de::Error::custom("decompression failed"))
             }
         }
 
@@ -426,7 +444,7 @@ impl<'de> Deserialize<'de> for CompressedRistretto {
                 for i in 0..32 {
                     bytes[i] = seq
                         .next_element()?
-                        .ok_or_else(|| serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
+                        .ok_or(serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
                 }
                 Ok(CompressedRistretto(bytes))
             }
@@ -791,7 +809,7 @@ impl Default for RistrettoPoint {
 
 impl PartialEq for RistrettoPoint {
     fn eq(&self, other: &RistrettoPoint) -> bool {
-        self.ct_eq(other).into()
+        self.ct_eq(other).unwrap_u8() == 1u8
     }
 }
 
@@ -981,7 +999,7 @@ impl VartimeMultiscalarMul for RistrettoPoint {
 // decouple stability of the inner type from the stability of the
 // outer type.
 #[cfg(feature = "alloc")]
-pub struct VartimeRistrettoPrecomputation(crate::backend::VartimePrecomputedStraus);
+pub struct VartimeRistrettoPrecomputation(scalar_mul::precomputed_straus::VartimePrecomputedStraus);
 
 #[cfg(feature = "alloc")]
 impl VartimePrecomputedMultiscalarMul for VartimeRistrettoPrecomputation {
@@ -992,9 +1010,11 @@ impl VartimePrecomputedMultiscalarMul for VartimeRistrettoPrecomputation {
         I: IntoIterator,
         I::Item: Borrow<Self::Point>,
     {
-        Self(crate::backend::VartimePrecomputedStraus::new(
-            static_points.into_iter().map(|P| P.borrow().0),
-        ))
+        Self(
+            scalar_mul::precomputed_straus::VartimePrecomputedStraus::new(
+                static_points.into_iter().map(|P| P.borrow().0),
+            ),
+        )
     }
 
     fn optional_mixed_multiscalar_mul<I, J, K>(
