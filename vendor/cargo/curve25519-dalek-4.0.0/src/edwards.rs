@@ -44,8 +44,8 @@
 //!
 //! ## Scalars
 //!
-//! Scalars are represented by the [`Scalar`] struct. To construct a scalar, see
-//! [`Scalar::from_canonical_bytes`] or [`Scalar::from_bytes_mod_order_wide`].
+//! Scalars are represented by the [`Scalar`] struct.  To construct a scalar with a specific bit
+//! pattern, see [`Scalar::from_bits`].
 //!
 //! ## Scalar Multiplication
 //!
@@ -118,7 +118,7 @@ use zeroize::Zeroize;
 use crate::constants;
 
 use crate::field::FieldElement;
-use crate::scalar::{clamp_integer, Scalar};
+use crate::scalar::Scalar;
 
 use crate::montgomery::MontgomeryPoint;
 
@@ -143,6 +143,17 @@ use crate::traits::{Identity, IsIdentity};
 use crate::traits::MultiscalarMul;
 #[cfg(feature = "alloc")]
 use crate::traits::{VartimeMultiscalarMul, VartimePrecomputedMultiscalarMul};
+
+#[cfg(not(all(
+    curve25519_dalek_backend = "simd",
+    any(target_feature = "avx2", target_feature = "avx512ifma")
+)))]
+use crate::backend::serial::scalar_mul;
+#[cfg(all(
+    curve25519_dalek_backend = "simd",
+    any(target_feature = "avx2", target_feature = "avx512ifma")
+))]
+use crate::backend::vector::scalar_mul;
 
 // ------------------------------------------------------------------------
 // Compressed points
@@ -192,9 +203,7 @@ impl CompressedEdwardsY {
         let v = &(&YY * &constants::EDWARDS_D) + &Z; // v = dy²+1
         let (is_valid_y_coord, mut X) = FieldElement::sqrt_ratio_i(&u, &v);
 
-        if (!is_valid_y_coord).into() {
-            return None;
-        }
+        if is_valid_y_coord.unwrap_u8() != 1u8 { return None; }
 
          // FieldElement::sqrt_ratio_i always returns the nonnegative square root,
          // so we negate according to the supplied sign bit.
@@ -279,11 +288,11 @@ impl<'de> Deserialize<'de> for EdwardsPoint {
                 for i in 0..32 {
                     bytes[i] = seq
                         .next_element()?
-                        .ok_or_else(|| serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
+                        .ok_or(serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
                 }
                 CompressedEdwardsY(bytes)
                     .decompress()
-                    .ok_or_else(|| serde::de::Error::custom("decompression failed"))
+                    .ok_or(serde::de::Error::custom("decompression failed"))
             }
         }
 
@@ -314,7 +323,7 @@ impl<'de> Deserialize<'de> for CompressedEdwardsY {
                 for i in 0..32 {
                     bytes[i] = seq
                         .next_element()?
-                        .ok_or_else(|| serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
+                        .ok_or(serde::de::Error::invalid_length(i, &"expected 32 bytes"))?;
                 }
                 Ok(CompressedEdwardsY(bytes))
             }
@@ -457,7 +466,7 @@ impl ConstantTimeEq for EdwardsPoint {
 
 impl PartialEq for EdwardsPoint {
     fn eq(&self, other: &EdwardsPoint) -> bool {
-        self.ct_eq(other).into()
+        self.ct_eq(other).unwrap_u8() == 1u8
     }
 }
 
@@ -687,7 +696,7 @@ impl<'a, 'b> Mul<&'b Scalar> for &'a EdwardsPoint {
     /// For scalar multiplication of a basepoint,
     /// `EdwardsBasepointTable` is approximately 4x faster.
     fn mul(self, scalar: &'b Scalar) -> EdwardsPoint {
-        crate::backend::variable_base_mul(self, scalar)
+        scalar_mul::variable_base::mul(self, scalar)
     }
 }
 
@@ -718,34 +727,6 @@ impl EdwardsPoint {
         {
             scalar * constants::ED25519_BASEPOINT_TABLE
         }
-    }
-
-    /// Multiply this point by `clamp_integer(bytes)`. For a description of clamping, see
-    /// [`clamp_integer`].
-    pub fn mul_clamped(self, bytes: [u8; 32]) -> Self {
-        // We have to construct a Scalar that is not reduced mod l, which breaks scalar invariant
-        // #2. But #2 is not necessary for correctness of variable-base multiplication. All that
-        // needs to hold is invariant #1, i.e., the scalar is less than 2^255. This is guaranteed
-        // by clamping.
-        // Further, we don't do any reduction or arithmetic with this clamped value, so there's no
-        // issues arising from the fact that the curve point is not necessarily in the prime-order
-        // subgroup.
-        let s = Scalar {
-            bytes: clamp_integer(bytes),
-        };
-        s * self
-    }
-
-    /// Multiply the basepoint by `clamp_integer(bytes)`. For a description of clamping, see
-    /// [`clamp_integer`].
-    pub fn mul_base_clamped(bytes: [u8; 32]) -> Self {
-        // See reasoning in Self::mul_clamped why it is OK to make an unreduced Scalar here. We
-        // note that fixed-base multiplication is also defined for all values of `bytes` less than
-        // 2^255.
-        let s = Scalar {
-            bytes: clamp_integer(bytes),
-        };
-        Self::mul_base(&s)
     }
 }
 
@@ -784,7 +765,7 @@ impl MultiscalarMul for EdwardsPoint {
         // size-dependent algorithm dispatch, use this as the hint.
         let _size = s_lo;
 
-        crate::backend::straus_multiscalar_mul(scalars, points)
+        scalar_mul::straus::Straus::multiscalar_mul(scalars, points)
     }
 }
 
@@ -816,9 +797,9 @@ impl VartimeMultiscalarMul for EdwardsPoint {
         let size = s_lo;
 
         if size < 190 {
-            crate::backend::straus_optional_multiscalar_mul(scalars, points)
+            scalar_mul::straus::Straus::optional_multiscalar_mul(scalars, points)
         } else {
-            crate::backend::pippenger_optional_multiscalar_mul(scalars, points)
+            scalar_mul::pippenger::Pippenger::optional_multiscalar_mul(scalars, points)
         }
     }
 }
@@ -828,7 +809,7 @@ impl VartimeMultiscalarMul for EdwardsPoint {
 // decouple stability of the inner type from the stability of the
 // outer type.
 #[cfg(feature = "alloc")]
-pub struct VartimeEdwardsPrecomputation(crate::backend::VartimePrecomputedStraus);
+pub struct VartimeEdwardsPrecomputation(scalar_mul::precomputed_straus::VartimePrecomputedStraus);
 
 #[cfg(feature = "alloc")]
 impl VartimePrecomputedMultiscalarMul for VartimeEdwardsPrecomputation {
@@ -839,7 +820,7 @@ impl VartimePrecomputedMultiscalarMul for VartimeEdwardsPrecomputation {
         I: IntoIterator,
         I::Item: Borrow<Self::Point>,
     {
-        Self(crate::backend::VartimePrecomputedStraus::new(static_points))
+        Self(scalar_mul::precomputed_straus::VartimePrecomputedStraus::new(static_points))
     }
 
     fn optional_mixed_multiscalar_mul<I, J, K>(
@@ -867,7 +848,7 @@ impl EdwardsPoint {
         A: &EdwardsPoint,
         b: &Scalar,
     ) -> EdwardsPoint {
-        crate::backend::vartime_double_base_mul(a, A, b)
+        scalar_mul::vartime_double_base::mul(a, A, b)
     }
 }
 
@@ -894,7 +875,7 @@ macro_rules! impl_basepoint_table {
         ///
         /// Normally, the radix-256 tables would allow for only 32 additions per scalar
         /// multiplication.  However, due to the fact that standardised definitions of
-        /// legacy protocols—such as x25519—require allowing unreduced 255-bit scalars
+        /// legacy protocols—such as x25519—require allowing unreduced 255-bit scalar
         /// invariants, when converting such an unreduced scalar's representation to
         /// radix-\\(2^{8}\\), we cannot guarantee the carry bit will fit in the last
         /// coefficient (the coefficients are `i8`s).  When, \\(w\\), the power-of-2 of
@@ -1243,7 +1224,8 @@ impl Debug for EdwardsPoint {
 #[cfg(test)]
 mod test {
     use super::*;
-    use crate::{field::FieldElement, scalar::Scalar};
+    use crate::field::FieldElement;
+    use crate::scalar::Scalar;
     use subtle::ConditionallySelectable;
 
     #[cfg(feature = "alloc")]
@@ -1251,8 +1233,6 @@ mod test {
 
     #[cfg(feature = "precomputed-tables")]
     use crate::constants::ED25519_BASEPOINT_TABLE;
-
-    use rand_core::RngCore;
 
     /// X coordinate of the basepoint.
     /// = 15112221349535400772501151409588531511454012693041857206046113283949847762202
@@ -1397,7 +1377,7 @@ mod test {
             Z: FieldElement::from_bytes(&two_bytes),
             T: FieldElement::ZERO,
         };
-        assert!(bool::from(id1.ct_eq(&id2)));
+        assert_eq!(id1.ct_eq(&id2).unwrap_u8(), 1u8);
     }
 
     /// Sanity check for conversion to precomputed points
@@ -1485,13 +1465,16 @@ mod test {
         assert_eq!(aP128, aP256);
     }
 
-    /// Check unreduced scalar multiplication by the basepoint tables is the same no matter what
-    /// radix the table is.
+    /// Check a unreduced scalar multiplication by the basepoint tables.
     #[cfg(feature = "precomputed-tables")]
     #[test]
     fn basepoint_tables_unreduced_scalar() {
         let P = &constants::ED25519_BASEPOINT_POINT;
-        let a = crate::scalar::test::LARGEST_UNREDUCED_SCALAR;
+        let a = Scalar::from_bits([
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+            0xFF, 0xFF, 0xFF, 0xFF,
+        ]);
 
         let table_radix16 = EdwardsBasepointTableRadix16::create(P);
         let table_radix32 = EdwardsBasepointTableRadix32::create(P);
@@ -1530,55 +1513,6 @@ mod test {
     fn basepoint16_vs_mul_by_pow_2_4() {
         let bp16 = constants::ED25519_BASEPOINT_POINT.mul_by_pow_2(4);
         assert_eq!(bp16.compress(), BASE16_CMPRSSD);
-    }
-
-    /// Check that mul_base_clamped and mul_clamped agree
-    #[test]
-    fn mul_base_clamped() {
-        let mut csprng = rand_core::OsRng;
-
-        // Make a random curve point in the curve. Give it torsion to make things interesting.
-        #[cfg(feature = "precomputed-tables")]
-        let random_point = {
-            let mut b = [0u8; 32];
-            csprng.fill_bytes(&mut b);
-            EdwardsPoint::mul_base_clamped(b) + constants::EIGHT_TORSION[1]
-        };
-        // Make a basepoint table from the random point. We'll use this with mul_base_clamped
-        #[cfg(feature = "precomputed-tables")]
-        let random_table = EdwardsBasepointTableRadix256::create(&random_point);
-
-        // Now test scalar mult. agreement on the default basepoint as well as random_point
-
-        // Test that mul_base_clamped and mul_clamped agree on a large integer. Even after
-        // clamping, this integer is not reduced mod l.
-        let a_bytes = [0xff; 32];
-        assert_eq!(
-            EdwardsPoint::mul_base_clamped(a_bytes),
-            constants::ED25519_BASEPOINT_POINT.mul_clamped(a_bytes)
-        );
-        #[cfg(feature = "precomputed-tables")]
-        assert_eq!(
-            random_table.mul_base_clamped(a_bytes),
-            random_point.mul_clamped(a_bytes)
-        );
-
-        // Test agreement on random integers
-        for _ in 0..100 {
-            // This will be reduced mod l with probability l / 2^256 ≈ 6.25%
-            let mut a_bytes = [0u8; 32];
-            csprng.fill_bytes(&mut a_bytes);
-
-            assert_eq!(
-                EdwardsPoint::mul_base_clamped(a_bytes),
-                constants::ED25519_BASEPOINT_POINT.mul_clamped(a_bytes)
-            );
-            #[cfg(feature = "precomputed-tables")]
-            assert_eq!(
-                random_table.mul_base_clamped(a_bytes),
-                random_point.mul_clamped(a_bytes)
-            );
-        }
     }
 
     #[test]
@@ -1683,11 +1617,16 @@ mod test {
     // A single iteration of a consistency check for MSM.
     #[cfg(feature = "alloc")]
     fn multiscalar_consistency_iter(n: usize) {
+        use core::iter;
         let mut rng = rand::thread_rng();
 
         // Construct random coefficients x0, ..., x_{n-1},
         // followed by some extra hardcoded ones.
-        let xs = (0..n).map(|_| Scalar::random(&mut rng)).collect::<Vec<_>>();
+        let xs = (0..n)
+            .map(|_| Scalar::random(&mut rng))
+            // The largest scalar allowed by the type system, 2^255-1
+            .chain(iter::once(Scalar::from_bits([0xff; 32])))
+            .collect::<Vec<_>>();
         let check = xs.iter().map(|xi| xi * xi).sum::<Scalar>();
 
         // Construct points G_i = x_i * B
