@@ -2,21 +2,21 @@ use include_dir::{include_dir, Dir};
 use itertools::Itertools;
 use proc_macro::Span;
 use proc_macro2::TokenStream;
-use proc_macro_error::{abort, emit_call_site_warning, emit_error};
+use proc_macro_error2::{abort, emit_call_site_warning, emit_error};
 use quote::quote;
 use std::fs;
 use std::path::Path;
 use std::{iter, path::PathBuf};
 use syn::{Attribute, Ident, MetaNameValue};
 
-// embedded JS code being inserted as html script elmenets
+// embedded JS code being inserted as html script elements
 static MERMAID_JS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/doc/js/");
 
 // Note: relative path depends on sub-module the macro is invoked in:
 //  base=document.getElementById("rustdoc-vars").attributes["data-root-path"]
 const MERMAID_JS_LOCAL: &str = "static.files.mermaid/mermaid.esm.min.mjs";
 const MERMAID_JS_LOCAL_DIR: &str = "static.files.mermaid";
-const MERMAID_JS_CDN: &str = "https://unpkg.com/mermaid@10/dist/mermaid.esm.min.mjs";
+const MERMAID_JS_CDN: &str = "https://unpkg.com/mermaid@11.1/dist/mermaid.esm.min.mjs";
 
 const UNEXPECTED_ATTR_ERROR: &str =
     "unexpected attribute inside a diagram definition: only #[doc] is allowed";
