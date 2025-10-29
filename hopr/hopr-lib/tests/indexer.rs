@@ -1,9 +1,7 @@
-mod common;
-
 use std::{env, path::Path, time::Duration};
 
 use alloy::primitives::{B256, U256};
-use common::create_rpc_client_to_anvil_with_snapshot;
+use anyhow::Context;
 use futures::{StreamExt, pin_mut};
 use hex_literal::hex;
 use hopr_api::db::{HoprDbTicketOperations, TicketSelector};
@@ -31,12 +29,13 @@ use hopr_crypto_types::prelude::*;
 use hopr_db_node::HoprNodeDb;
 use hopr_db_sql::{logs::HoprDbLogOperations, prelude::*};
 use hopr_internal_types::prelude::*;
+use hopr_lib::testing::chain::{
+    NodeSafeConfig, TestChainEnv, create_rpc_client_to_anvil_with_snapshot, deploy_test_environment, onboard_node,
+};
 use hopr_primitive_types::prelude::*;
 use hopr_transport::{ChainKeypair, Hash, Keypair, Multiaddr, OffchainKeypair};
 use tokio::fs;
 use tracing::info;
-
-use crate::common::{NodeSafeConfig, TestChainEnv, deploy_test_environment, onboard_node};
 
 // Helper function to generate the first acked ticket (channel_epoch 1, index 0, offset 0) of win prob 100%
 async fn generate_the_first_ack_ticket(
@@ -134,7 +133,13 @@ async fn start_node_chain_logic(
     let eth_client = RpcEthereumClient::new(rpc_ops_out, RpcEthereumClientConfig::default());
     let tx_exec = EthereumTransactionExecutor::new(
         eth_client,
-        SafePayloadGenerator::new(chain_key, chain_env.contract_addresses, safe_cfg.module_address),
+        SafePayloadGenerator::new(
+            chain_key,
+            chain_env
+                .contract_addresses
+                .ok_or(anyhow::anyhow!("failed to get contract addresses"))?,
+            safe_cfg.module_address,
+        ),
     );
 
     // Actions
@@ -154,14 +159,16 @@ async fn start_node_chain_logic(
         pin_mut!(sce_rx);
 
         while let Some(sce) = sce_rx.next().await {
-            let _ = action_state.match_and_resolve(&sce).await;
-            // debug!("{:?}: expectations resolved {:?}", sce, res);
+            let _res = action_state.match_and_resolve(&sce).await;
+            tracing::trace!("{:?}: expectations resolved {:?}", sce, _res);
         }
     }));
 
     // Indexer
     let chain_log_handler = ContractEventHandlers::new(
-        chain_env.contract_addresses,
+        chain_env
+            .contract_addresses
+            .ok_or(anyhow::anyhow!("failed to get contract addresses"))?,
         safe_cfg.safe_address,
         chain_key.clone(),
         index_db.clone(),
@@ -190,7 +197,14 @@ const SNAPSHOT_ALICE_RX: &str = "tests/snapshots/indexer_snapshot_alice_in";
 const SNAPSHOT_BOB_TX: &str = "tests/snapshots/indexer_snapshot_bob_out";
 const SNAPSHOT_BOB_RX: &str = "tests/snapshots/indexer_snapshot_bob_in";
 
-// #[tracing_test::traced_test]
+/// Test plan:
+/// - Register Safe for both nodes
+/// - Announce both nodes
+/// - Open channel to Bob
+/// - Fund channel to Bob
+/// - Open channel to Alice
+/// - Redeem ticket in the channel
+/// - Close channel to Bob
 #[tokio::test]
 async fn integration_test_indexer() -> anyhow::Result<()> {
     let block_time = Duration::from_secs(1);
@@ -237,7 +251,7 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
 
     let finality = 2;
 
-    let chain_env = deploy_test_environment(requestor_base, block_time, finality).await;
+    let chain_env = deploy_test_environment(block_time, finality, Some(requestor_base), None).await?;
 
     let mut safe_cfgs = [NodeSafeConfig::default(); 2];
     safe_cfgs[0] = onboard_node(&chain_env, &alice_chain_key, U256::from(10_u32), U256::from(10_000_u32)).await;
@@ -245,12 +259,23 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
 
     sleep((1 + finality) * block_time).await;
 
-    let domain_separator: Hash = (*chain_env.contract_instances.channels.domainSeparator().call().await?).into();
+    let domain_separator: Hash = (*chain_env
+        .clone()
+        .contract_instances
+        .ok_or(anyhow::anyhow!("failed to get contract instances"))?
+        .channels
+        .domainSeparator()
+        .call()
+        .await?)
+        .into();
 
     let rpc_cfg = RpcOperationsConfig {
         chain_id: chain_env.anvil.chain_id(),
         finality,
-        contract_addrs: chain_env.contract_addresses,
+        contract_addrs: chain_env
+            .clone()
+            .contract_addresses
+            .ok_or(anyhow::anyhow!("failed to get contract addresses"))?,
         expected_block_time: block_time,
         tx_polling_interval: Duration::from_millis(100),
         max_block_range_fetch_size: 100,
@@ -272,7 +297,7 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         &alice_offchain_key,
         requestor_alice_rx,
         requestor_alice_tx,
-        &chain_env,
+        &chain_env.clone(),
         safe_cfgs[0],
         rpc_cfg.clone(),
         actions_cfg,
@@ -288,7 +313,7 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         &bob_offchain_key,
         requestor_bob_rx,
         requestor_bob_tx,
-        &chain_env,
+        &chain_env.clone(),
         safe_cfgs[1],
         rpc_cfg,
         actions_cfg,
@@ -298,24 +323,14 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
 
     info!("======== STARTING TEST ========");
 
-    // ----------------
-    // Test plan:
-    // Register Safe for both nodes
-    // Announce both nodes
-    // Open channel to Bob
-    // Fund channel to Bob
-    // Open channel to Alice
-    // Redeem ticket in the channel
-    // Close channel to Bob
-
     // Register Safe Alice
     let confirmation = alice_node
         .actions
         .register_safe_by_node(safe_cfgs[0].safe_address)
         .await
-        .expect("should submit safe registration tx")
+        .context("should submit safe registration tx")?
         .await
-        .expect("should confirm safe registration");
+        .context("should confirm safe registration")?;
 
     assert!(
         matches!(confirmation.event, Some(ChainEventType::NodeSafeRegistered(reg_safe)) if reg_safe == safe_cfgs[0].safe_address),
@@ -328,9 +343,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .actions
         .register_safe_by_node(safe_cfgs[1].safe_address)
         .await
-        .expect("should submit safe registration tx")
+        .context("should submit safe registration tx")?
         .await
-        .expect("should confirm safe registration");
+        .context("should confirm safe registration")?;
 
     assert!(
         matches!(confirmation.event, Some(ChainEventType::NodeSafeRegistered(reg_safe)) if reg_safe == safe_cfgs[1].safe_address),
@@ -344,9 +359,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .actions
         .announce(&[maddr.clone()], &alice_node.offchain_key)
         .await
-        .expect("should submit announcement tx")
+        .context("should submit announcement tx")?
         .await
-        .expect("should confirm announcement");
+        .context("should confirm announcement")?;
 
     assert!(
         matches!(confirmation.event,
@@ -368,9 +383,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .actions
         .announce(&[maddr.clone()], &bob_node.offchain_key)
         .await
-        .expect("should submit announcement tx")
+        .context("should submit announcement tx")?
         .await
-        .expect("should confirm announcement");
+        .context("should confirm announcement")?;
 
     assert!(
         matches!(confirmation.event,
@@ -430,9 +445,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .actions
         .open_channel(bob_chain_key.public().to_address(), initial_channel_funds)
         .await
-        .expect("should submit channel open tx")
+        .context("should submit channel open tx")?
         .await
-        .expect("should confirm open channel");
+        .context("should confirm open channel")?;
 
     // Delay the fetch, so that channel increase can be processed first
     sleep(Duration::from_millis(100)).await;
@@ -447,8 +462,8 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("db call should not fail")
-        .expect("should contain a channel to Bob");
+        .context("db call should not fail")?
+        .context("should contain a channel to Bob")?;
 
     match confirmation.event {
         Some(ChainEventType::ChannelOpened(channel)) => {
@@ -475,9 +490,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .actions
         .fund_channel(channel_alice_bob.get_id(), funding_amount)
         .await
-        .expect("should submit fund channel tx")
+        .context("should submit fund channel tx")?
         .await
-        .expect("should confirm fund channel");
+        .context("should confirm fund channel")?;
 
     match confirmation.event {
         Some(ChainEventType::ChannelBalanceIncreased(channel, amount)) => {
@@ -505,8 +520,8 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("db call should not fail")
-        .expect("should contain a channel to Bob");
+        .context("db call should not fail")?
+        .context("should contain a channel to Bob")?;
 
     let channel_alice_bob_seen_by_bob = bob_node
         .index_db
@@ -518,8 +533,8 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("db call should not fail")
-        .expect("should contain a channel from Alice");
+        .context("db call should not fail")?
+        .context("should contain a channel from Alice")?;
 
     assert_eq!(
         channel_alice_bob.get_id(),
@@ -538,9 +553,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .actions
         .open_channel(alice_chain_key.public().to_address(), incoming_funding_amount)
         .await
-        .expect("should submit incoming channel open tx")
+        .context("should submit incoming channel open tx")?
         .await
-        .expect("should confirm open incoming channel");
+        .context("should confirm open incoming channel")?;
 
     match confirmation.event {
         Some(ChainEventType::ChannelOpened(channel)) => {
@@ -569,8 +584,8 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("db call should not fail")
-        .expect("should contain a channel to Bob");
+        .context("db call should not fail")?
+        .context("should contain a channel to Bob")?;
 
     let ticket_price = HoprBalance::from(1);
 
@@ -581,7 +596,7 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .node_db
         .stream_tickets(Some(channel_alice_bob_seen_by_bob.into()))
         .await
-        .expect("get ack ticket call on Alice's db must not fail")
+        .context("get ack ticket call on Alice's db must not fail")?
         .collect::<Vec<_>>()
         .await;
 
@@ -599,18 +614,22 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("db call should not fail")
-        .expect("should contain a channel from Bob");
+        .context("db call should not fail")?
+        .context("should contain a channel from Bob")?;
 
     let on_chain_channel_bob_alice_balance = chain_env
+        .clone()
         .contract_instances
+        .ok_or(anyhow::anyhow!("failed to get contract addresses"))?
         .channels
         .channels(B256::from_slice(channel_bob_alice.get_id().as_ref()))
         .call()
         .await?
         .balance;
     let on_chain_channel_alice_bob_balance = chain_env
+        .clone()
         .contract_instances
+        .ok_or(anyhow::anyhow!("failed to get contract instances"))?
         .channels
         .channels(B256::from_slice(channel_alice_bob.get_id().as_ref()))
         .call()
@@ -641,10 +660,10 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             .actions
             .redeem_tickets(TicketSelector::from(&channel_alice_bob))
             .await
-            .expect("should submit redeem action"),
+            .context("should submit redeem action")?,
     )
     .await
-    .expect("should redeem all tickets");
+    .context("should redeem all tickets")?;
 
     assert_eq!(1, confirmations.len(), "Bob should redeem a single ticket");
 
@@ -655,7 +674,7 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
                 channel_alice_bob.get_id(),
                 "channel in the DB must match the confirmed action"
             );
-            let ack_ticket = ack_ticket.clone().expect("event must contain ack ticket");
+            let ack_ticket = ack_ticket.clone().context("event must contain ack ticket")?;
             assert_eq!(
                 ack_ticket.verified_ticket().channel_id,
                 channel_alice_bob.get_id(),
@@ -674,7 +693,7 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .node_db
         .stream_tickets(Some(channel_bob_alice.into()))
         .await
-        .expect("get ack ticket call on Alice's db must not fail")
+        .context("get ack ticket call on Alice's db must not fail")?
         .collect::<Vec<_>>()
         .await;
 
@@ -694,8 +713,8 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("db call should not fail")
-        .expect("should contain a channel from Alice");
+        .context("db call should not fail")?
+        .context("should contain a channel from Alice")?;
 
     let channel_alice_bob = alice_node
         .index_db
@@ -707,11 +726,13 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("db call should not fail")
-        .expect("should contain a channel from Alice");
+        .context("db call should not fail")?
+        .context("should contain a channel from Alice")?;
 
     let on_chain_channel_bob_alice_balance = chain_env
+        .clone()
         .contract_instances
+        .ok_or(anyhow::anyhow!("failed to get contract instances"))?
         .channels
         .channels(B256::from_slice(channel_bob_alice.get_id().as_ref())) // .channels(channel_bob_alice.get_id().into())
         .call()
@@ -719,7 +740,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .balance;
 
     let on_chain_channel_alice_bob_balance = chain_env
+        .clone()
         .contract_instances
+        .ok_or(anyhow::anyhow!("failed to get contract instances"))?
         .channels
         .channels(B256::from_slice(channel_alice_bob.get_id().as_ref()))
         // .channels(channel_alice_bob.get_id().into())
@@ -761,9 +784,9 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
         .actions
         .close_channel(channel_alice_bob.clone())
         .await
-        .expect("should submit channel close tx")
+        .context("should submit channel close tx")?
         .await
-        .expect("should confirm close channel");
+        .context("should confirm close channel")?;
 
     match confirmation.event {
         Some(ChainEventType::ChannelClosureInitiated(channel)) => {
@@ -777,8 +800,8 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
                     ),
                 )
                 .await
-                .expect("db call should not fail")
-                .expect("should contain a channel to Bob");
+                .context("db call should not fail")?
+                .context("should contain a channel to Bob")?;
 
             assert_eq!(
                 channel.get_id(),
@@ -801,8 +824,8 @@ async fn integration_test_indexer() -> anyhow::Result<()> {
             ),
         )
         .await
-        .expect("must get channel")
-        .expect("channel to bob must exist");
+        .context("must get channel")?
+        .context("channel to bob must exist")?;
 
     assert!(
         matches!(channel_alice_bob.status, ChannelStatus::PendingToClose(_)),
